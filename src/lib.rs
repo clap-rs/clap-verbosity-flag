@@ -240,7 +240,26 @@ pub trait LogLevel {
 
     /// Long-help message for `--verbose`
     fn verbose_long_help() -> Option<&'static str> {
-        None
+        match Self::default_filter() {
+            VerbosityFilter::Off => Some(
+                "Increase logging verbosity\n\nBy default, logging is disabled. Passing `-v` enables error logging, `-vv` warnings, `-vvv` info, `-vvvv` debug, and `-vvvvv` trace.",
+            ),
+            VerbosityFilter::Error => Some(
+                "Increase logging verbosity\n\nBy default, it'll only report errors. Passing `-v` also prints warnings, `-vv` enables info logging, `-vvv` debug, and `-vvvv` trace.",
+            ),
+            VerbosityFilter::Warn => Some(
+                "Increase logging verbosity\n\nBy default, it'll only report errors and warnings. Passing `-v` enables info logging, `-vv` debug, and `-vvv` trace.",
+            ),
+            VerbosityFilter::Info => Some(
+                "Increase logging verbosity\n\nBy default, it'll report errors, warnings, and info. Passing `-v` enables debug logging, and `-vv` trace.",
+            ),
+            VerbosityFilter::Debug => Some(
+                "Increase logging verbosity\n\nBy default, it'll report up to debug logs. Passing `-v` enables trace logging.",
+            ),
+            VerbosityFilter::Trace => Some(
+                "Increase logging verbosity\n\nBy default, it'll report all logs including trace. Passing `-v` has no additional effect.",
+            ),
+        }
     }
 
     /// Short-help message for `--quiet`
@@ -250,7 +269,26 @@ pub trait LogLevel {
 
     /// Long-help message for `--quiet`
     fn quiet_long_help() -> Option<&'static str> {
-        None
+        match Self::default_filter() {
+            VerbosityFilter::Off => Some(
+                "Decrease logging verbosity\n\nBy default, logging is disabled. Passing `-q` has no additional effect.",
+            ),
+            VerbosityFilter::Error => Some(
+                "Decrease logging verbosity\n\nBy default, it'll only report errors. Passing `-q` silences all logging.",
+            ),
+            VerbosityFilter::Warn => Some(
+                "Decrease logging verbosity\n\nBy default, it'll only report errors and warnings. Passing `-q` restricts logging to errors, and `-qq` silences all logging.",
+            ),
+            VerbosityFilter::Info => Some(
+                "Decrease logging verbosity\n\nBy default, it'll report errors, warnings, and info. Passing `-q` restricts logging to warnings, `-qq` to errors, and `-qqq` silences all logging.",
+            ),
+            VerbosityFilter::Debug => Some(
+                "Decrease logging verbosity\n\nBy default, it'll report up to debug logs. Passing `-q` restricts logging to info, `-qq` to warnings, `-qqq` to errors, and `-qqqq` silences all logging.",
+            ),
+            VerbosityFilter::Trace => Some(
+                "Decrease logging verbosity\n\nBy default, it'll report all logs including trace. Passing `-q` restricts logging to debug, `-qq` to info, `-qqq` to warnings, `-qqqq` to errors, and `-qqqqq` silences all logging.",
+            ),
+        }
     }
 }
 
@@ -545,6 +583,112 @@ mod test {
             assert_eq!(Verbosity::<DebugLevel>::from(filter).filter(), filter);
             assert_eq!(Verbosity::<TraceLevel>::from(filter).filter(), filter);
         }
+    }
+
+    fn render_help<L: LogLevel>(long: bool) -> String {
+        #[derive(Debug, clap::Parser)]
+        struct Cli<L: LogLevel> {
+            #[command(flatten)]
+            verbose: Verbosity<L>,
+        }
+
+        use clap::CommandFactory;
+        let mut cmd = Cli::<L>::command();
+        if long {
+            cmd.render_long_help().to_string()
+        } else {
+            cmd.render_help().to_string()
+        }
+    }
+
+    #[test]
+    fn help_reflects_default_level() {
+        let short = render_help::<WarnLevel>(false);
+        assert!(short.contains("Increase logging verbosity"));
+        assert!(short.contains("Decrease logging verbosity"));
+        assert!(!short.contains("By default"));
+
+        let off_long = render_help::<OffLevel>(true);
+        assert!(off_long.contains("By default, logging is disabled."));
+        assert!(off_long.contains("`-vvvvv` trace"));
+        assert!(off_long.contains("Passing `-q` has no additional effect."));
+
+        let error_long = render_help::<ErrorLevel>(true);
+        assert!(error_long.contains("By default, it'll only report errors."));
+        assert!(error_long.contains("`-vvvv` trace"));
+        assert!(error_long.contains("Passing `-q` silences all logging."));
+
+        let warn_long = render_help::<WarnLevel>(true);
+        assert!(warn_long.contains("By default, it'll only report errors and warnings."));
+        assert!(warn_long.contains("Passing `-v` enables info logging"));
+        assert!(warn_long.contains("`-vvv` trace"));
+        assert!(warn_long.contains("`-qq` silences all logging."));
+
+        let info_long = render_help::<InfoLevel>(true);
+        assert!(info_long.contains("By default, it'll report errors, warnings, and info."));
+        assert!(info_long.contains("`-vv` trace"));
+        assert!(info_long.contains("`-qqq` silences all logging."));
+
+        let debug_long = render_help::<DebugLevel>(true);
+        assert!(debug_long.contains("By default, it'll report up to debug logs."));
+        assert!(debug_long.contains("Passing `-v` enables trace logging."));
+        assert!(debug_long.contains("`-qqqq` silences all logging."));
+
+        let trace_long = render_help::<TraceLevel>(true);
+        assert!(trace_long.contains("By default, it'll report all logs including trace."));
+        assert!(trace_long.contains("Passing `-v` has no additional effect."));
+        assert!(trace_long.contains("`-qqqqq` silences all logging."));
+    }
+
+    #[test]
+    fn custom_log_level_help() {
+        #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+        struct DefaultOnlyWarn;
+
+        impl LogLevel for DefaultOnlyWarn {
+            fn default_filter() -> VerbosityFilter {
+                VerbosityFilter::Warn
+            }
+        }
+
+        assert_eq!(
+            render_help::<DefaultOnlyWarn>(true),
+            render_help::<WarnLevel>(true)
+        );
+
+        #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+        struct CustomHelpLevel;
+
+        impl LogLevel for CustomHelpLevel {
+            fn default_filter() -> VerbosityFilter {
+                VerbosityFilter::Warn
+            }
+
+            fn verbose_help() -> Option<&'static str> {
+                Some("Custom verbose short")
+            }
+
+            fn verbose_long_help() -> Option<&'static str> {
+                Some("Custom verbose long")
+            }
+
+            fn quiet_help() -> Option<&'static str> {
+                Some("Custom quiet short")
+            }
+
+            fn quiet_long_help() -> Option<&'static str> {
+                None
+            }
+        }
+
+        let short = render_help::<CustomHelpLevel>(false);
+        assert!(short.contains("Custom verbose short"));
+        assert!(short.contains("Custom quiet short"));
+
+        let long = render_help::<CustomHelpLevel>(true);
+        assert!(long.contains("Custom verbose long"));
+        assert!(long.contains("Custom quiet short"));
+        assert!(!long.contains("By default"));
     }
 }
 
